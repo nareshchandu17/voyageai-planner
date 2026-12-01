@@ -24,8 +24,9 @@ import { useTrips } from "@/hooks/useTrips";
 import { useAuth } from "@/contexts/AuthContext";
 import {
   buildGoogleMapsRoute, buildAppleMapsRoute, buildICS, buildMarkdown, downloadBlob,
+  getInclusiveDateCount,
 } from "@/lib/itineraryExports";
-import { exportBeforeTripPDF } from "@/lib/exportPDF";
+import { exportTripWorkspacePDF } from "@/lib/exportPDF";
 import DayRouteMap from "@/components/itinerary/DayRouteMap";
 import DayCostBreakdown, { deriveBreakdown, getPriceCoverage, type CostBreakdown, type ActivityPriceStatus } from "@/components/itinerary/DayCostBreakdown";
 import BookingChecklist, { type Reservation } from "@/components/itinerary/BookingChecklist";
@@ -200,11 +201,45 @@ const TripWorkspace = () => {
   if (!trip) return <Navigate to="/dashboard" replace />;
 
   const currentDay = days.find((d) => d.day === activeDay) || days[0];
-  const totalSpent = days.flatMap((d) => d.activities).reduce((s, a) => s + (a.cost || 0), 0);
+  const estimatedCategories = useMemo(() => {
+    const totals = { activities: 0, food: 0, transport: 0, extras: 0 };
+    days.flatMap((day) => day.activities).forEach((activity) => {
+      const cost = Number(activity.cost) || 0;
+      const type = (activity.type || "").toLowerCase();
+      if (type.includes("food") || type.includes("restaurant") || type.includes("meal") || type.includes("cafe")) totals.food += cost;
+      else if (type.includes("transport") || type.includes("transit") || type.includes("train") || type.includes("metro")) totals.transport += cost;
+      else if (type.includes("shopping") || type.includes("nightlife")) totals.extras += cost;
+      else totals.activities += cost;
+    });
+    return totals;
+  }, [days]);
+  const totalPlannedCosts = Object.values(estimatedCategories).reduce((sum, amount) => sum + amount, 0);
   const totalBudget = Number(trip.budget) || 0;
-  const remaining = Math.max(totalBudget - totalSpent, 0);
-  const budgetPct = totalBudget ? Math.min((totalSpent / totalBudget) * 100, 100) : 0;
-  const currency = trip.currency || "₹";
+  const remaining = totalBudget - totalPlannedCosts;
+  const budgetPct = totalBudget ? Math.min((totalPlannedCosts / totalBudget) * 100, 100) : 0;
+  const currency = trip.currency || (trip.itinerary_data as any)?.currency || "USD";
+  const rangeStart = trip.start_date || days[0]?.date || null;
+  const rangeEnd = trip.end_date || days[days.length - 1]?.date || null;
+  const tripDuration = getInclusiveDateCount(rangeStart, rangeEnd) ?? days.length;
+  const formatTripDate = (value: string | null) => {
+    if (!value) return "Dates not set";
+    const date = new Date(`${value}T00:00:00`);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric" });
+  };
+  const dateRangeLabel = rangeStart && rangeEnd
+    ? rangeStart === rangeEnd
+      ? formatTripDate(rangeStart)
+      : `${formatTripDate(rangeStart)} – ${formatTripDate(rangeEnd)}`
+    : rangeStart || rangeEnd
+      ? formatTripDate(rangeStart || rangeEnd)
+      : "Dates not set";
+  const formatAmount = (amount: number) => `${currency} ${Math.round(amount).toLocaleString()}`;
+  const budgetCategories = [
+    { key: "activities", label: "Experiences" },
+    { key: "food", label: "Food" },
+    { key: "transport", label: "Transport" },
+    { key: "extras", label: "Other" },
+  ] as const;
   const WIcon = weatherIcons[(currentDay?.weather?.condition || "sunny").toLowerCase()] || Sun;
 
   const typeMatchesFilter = (t?: string) => {
@@ -455,10 +490,6 @@ const TripWorkspace = () => {
     catch { toast.error("Couldn't copy link"); }
   };
 
-  const beforeTrip: any = (trip.itinerary_data as any)?.beforeTrip || {};
-  const packingList: string[] = beforeTrip?.packingList?.slice(0, 6) || ["Passport", "Universal adapter", "Comfortable shoes", "Rain jacket", "Power bank", "Prescriptions"];
-  const emergency = beforeTrip?.emergencyNumbers || { police: "110", ambulance: "119", tourist: "050-3816-2787" };
-  const visaStatus = beforeTrip?.visa?.status || "eVisa required · 5–7 days";
   const dayHistory = currentDay ? regenHistory.filter((h) => h.day === currentDay.day) : [];
   const currentBreakdown = currentDay ? deriveBreakdown(currentDay.activities) : null;
   const currentCoverage = currentDay ? getPriceCoverage(currentDay.activities) : undefined;
@@ -477,22 +508,26 @@ const TripWorkspace = () => {
             <ArrowLeft className="w-4 h-4" />
           </Link>
           <div className="min-w-0">
-            <h1 className="text-xl lg:text-2xl font-display font-bold text-foreground truncate">{trip.destination}</h1>
+            <h1 className="text-xl lg:text-2xl font-display font-bold text-foreground truncate">{trip.title || trip.destination}</h1>
             <p className="text-xs text-muted-foreground flex items-center gap-2">
-              <WIcon className="w-3.5 h-3.5 text-amber-500" />
-              {currentDay?.weather?.temp || "23°C"} · {currentDay?.weather?.condition || "Clear"}
+              <MapPin className="w-3.5 h-3.5" /> {trip.destination}
               <span className="mx-1">·</span>
-              <span className="inline-flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" /> Live planning</span>
+              <span>{dateRangeLabel}</span>
+              {currentDay?.weather && <><span className="mx-1">·</span><WIcon className="w-3.5 h-3.5" />{currentDay.weather.temp} · {currentDay.weather.condition}</>}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <Badge variant="outline" className="hidden capitalize sm:inline-flex">{trip.status}</Badge>
           <Button size="sm" variant="outline" className="rounded-full bg-white" onClick={() => setOfflineMode((v) => !v)}>
             {offlineMode ? <WifiOff className="w-3.5 h-3.5 mr-1.5" /> : <Wifi className="w-3.5 h-3.5 mr-1.5" />}
             {offlineMode ? "Offline" : "Online"}
           </Button>
           <Button size="sm" variant="outline" className="rounded-full bg-white" onClick={shareTrip}>
             <Share2 className="w-3.5 h-3.5 mr-1.5" />Share
+          </Button>
+          <Button size="sm" variant="outline" className="rounded-full bg-white" onClick={() => handleExport("pdf")}>
+            <FileDown className="w-3.5 h-3.5 mr-1.5" />Save as PDF
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -501,9 +536,8 @@ const TripWorkspace = () => {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
-              <DropdownMenuItem onClick={() => handleExport("pdf")}><FileDown className="w-4 h-4 mr-2" />Download PDF</DropdownMenuItem>
+              <DropdownMenuItem onClick={() => handleExport("pdf")}><FileDown className="w-4 h-4 mr-2" />Complete trip PDF</DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleExport("ics")}><CalIcon className="w-4 h-4 mr-2" />Google Calendar (.ics)</DropdownMenuItem>
-              <DropdownMenuItem onClick={() => handleExport("ics")}><CalIcon className="w-4 h-4 mr-2" />Apple Calendar (.ics)</DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleExport("md")}><FileDown className="w-4 h-4 mr-2" />Markdown</DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleExport("gmaps")}><MapIcon className="w-4 h-4 mr-2" />Open route in Maps</DropdownMenuItem>
               <DropdownMenuItem onClick={() => handleExport("print")}><Printer className="w-4 h-4 mr-2" />Print</DropdownMenuItem>
@@ -512,8 +546,50 @@ const TripWorkspace = () => {
         </div>
       </div>
 
+      <section className="mx-4 lg:mx-6 mb-4 border-y border-border/70 bg-card/80 px-4 py-4 lg:px-5" aria-label="Trip overview and budget summary">
+        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] xl:items-center">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Trip overview</p>
+                <h2 className="mt-1 truncate font-display text-xl font-bold text-foreground">{trip.title || `${trip.destination} Trip`}</h2>
+                <p className="mt-1 flex items-center gap-1.5 text-sm text-muted-foreground"><MapPin className="h-3.5 w-3.5 shrink-0" />{trip.destination}</p>
+              </div>
+              <Badge variant="outline" className="capitalize">{trip.status}</Badge>
+            </div>
+            <dl className="mt-4 flex flex-wrap gap-x-6 gap-y-3 border-t border-border/70 pt-3">
+              <div><dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Dates</dt><dd className="mt-0.5 text-sm font-medium text-foreground">{dateRangeLabel}</dd></div>
+              <div><dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Duration</dt><dd className="mt-0.5 text-sm font-medium text-foreground">{tripDuration} {tripDuration === 1 ? "day" : "days"}</dd></div>
+              <div><dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Travelers</dt><dd className="mt-0.5 text-sm font-medium text-foreground">{trip.group_size || 1}</dd></div>
+              <div><dt className="text-[10px] uppercase tracking-wide text-muted-foreground">Planned days</dt><dd className="mt-0.5 text-sm font-medium text-foreground">{days.length}</dd></div>
+            </dl>
+          </div>
+
+          <div className="min-w-0 border-t border-border/70 pt-4 xl:border-l xl:border-t-0 xl:pl-5 xl:pt-0">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div><p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Budget summary</p><p className="mt-1 text-lg font-semibold text-foreground">{totalBudget > 0 ? formatAmount(totalBudget) : "No budget set"}</p><p className="text-xs text-muted-foreground">Trip budget</p></div>
+              <div className="text-right"><p className="mt-1 text-lg font-semibold text-foreground">{formatAmount(totalPlannedCosts)}</p><p className="text-xs text-muted-foreground">Planned costs · estimate</p></div>
+              <div className="text-right"><p className={`mt-1 text-lg font-semibold ${remaining < 0 ? "text-destructive" : "text-foreground"}`}>{totalBudget > 0 ? formatAmount(Math.abs(remaining)) : "—"}</p><p className="text-xs text-muted-foreground">{remaining < 0 ? "Over budget" : "Estimated budget left"}</p></div>
+            </div>
+            <div className="mt-3 flex items-center gap-3">
+              <Progress value={budgetPct} className="h-2 flex-1" aria-label="Planned costs as a share of trip budget" />
+              <span className="w-12 text-right text-xs font-medium text-muted-foreground">{totalBudget > 0 ? `${Math.round((totalPlannedCosts / totalBudget) * 100)}%` : "—"}</span>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+              {budgetCategories.map(({ key, label }) => (
+                <div key={key} className="min-w-0">
+                  <p className="truncate text-[10px] text-muted-foreground">{label}</p>
+                  <p className="truncate text-xs font-semibold text-foreground">{formatAmount(estimatedCategories[key])}</p>
+                </div>
+              ))}
+            </div>
+            <p className="mt-2 text-[10px] text-muted-foreground">Stop costs are estimates unless a booking price is marked verified.</p>
+          </div>
+        </div>
+      </section>
+
       {/* 3-column workspace */}
-      <div className="px-4 lg:px-6 pb-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1.4fr)_minmax(0,1fr)] gap-4 h-[calc(100vh-120px)]">
+      <div className="px-4 lg:px-6 pb-6 grid grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1.4fr)_minmax(0,1fr)] gap-4 h-[calc(100vh-220px)] min-h-[500px]">
         {/* LEFT — Map */}
         <section className="bg-white rounded-3xl border border-black/5 shadow-sm overflow-hidden flex flex-col">
           <div className="p-4 border-b border-black/5 space-y-3">

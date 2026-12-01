@@ -65,6 +65,34 @@ interface ExportData {
   warnings?: string[];
 }
 
+export interface TripWorkspacePDFData {
+  title: string;
+  destination: string;
+  status: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  durationDays: number;
+  travelers: number;
+  currency: string;
+  budget: number;
+  plannedCosts: number;
+  days: Array<{
+    day: number;
+    date?: string;
+    theme?: string;
+    weather?: { condition?: string; temp?: string };
+    activities: Array<{
+      time?: string;
+      title?: string;
+      location?: string;
+      address?: string;
+      duration?: string;
+      description?: string;
+      cost?: number;
+    }>;
+  }>;
+}
+
 const COLORS = {
   primary: [14, 116, 144] as [number, number, number],     // teal
   accent: [234, 88, 12] as [number, number, number],       // orange
@@ -479,5 +507,170 @@ export function exportBeforeTripPDF(data: ExportData) {
   }
 
   const filename = `${(data.title || "trip-guide").replace(/[^a-zA-Z0-9]/g, "-").toLowerCase()}.pdf`;
+  doc.save(filename);
+}
+
+export function exportTripWorkspacePDF(data: TripWorkspacePDFData) {
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+  const W = doc.internal.pageSize.getWidth();
+  const H = doc.internal.pageSize.getHeight();
+  const margin = 16;
+  const contentW = W - margin * 2;
+  const currency = data.currency || "USD";
+  let y = 16;
+
+  const money = (amount: number) => `${currency} ${Math.round(amount).toLocaleString()}`;
+  const dateLabel = (value?: string | null) => {
+    if (!value) return "Dates not set";
+    const date = new Date(`${value}T00:00:00`);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric" });
+  };
+  const ensureSpace = (height: number) => {
+    if (y + height > H - 18) {
+      doc.addPage();
+      y = margin;
+    }
+  };
+  const sectionHeading = (title: string) => {
+    ensureSpace(14);
+    y += 4;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(12);
+    doc.setTextColor(...COLORS.primary);
+    doc.text(title, margin, y);
+    y += 7;
+    doc.setDrawColor(...COLORS.light);
+    doc.line(margin, y, W - margin, y);
+    y += 5;
+    doc.setTextColor(...COLORS.dark);
+  };
+
+  doc.setProperties({ title: data.title, subject: `Trip plan for ${data.destination}` });
+  doc.setFillColor(...COLORS.primary);
+  doc.rect(0, 0, W, 47, "F");
+  doc.setTextColor(...COLORS.white);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(21);
+  const titleLines = doc.splitTextToSize(data.title || data.destination, contentW);
+  doc.text(titleLines.slice(0, 2), margin, 18);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(10);
+  doc.text(data.destination, margin, 33);
+  const dateRange = data.startDate && data.endDate
+    ? `${dateLabel(data.startDate)} – ${dateLabel(data.endDate)}`
+    : dateLabel(data.startDate || data.endDate);
+  doc.text(`${dateRange}  ·  ${data.durationDays} ${data.durationDays === 1 ? "day" : "days"}  ·  ${data.travelers} ${data.travelers === 1 ? "traveler" : "travelers"}  ·  ${data.status}`, margin, 40);
+  doc.setTextColor(...COLORS.dark);
+  y = 56;
+
+  sectionHeading("Budget summary");
+  const budgetLeft = data.budget - data.plannedCosts;
+  const values = [
+    ["Trip budget", data.budget > 0 ? money(data.budget) : "Not set"],
+    ["Planned stop costs · estimate", money(data.plannedCosts)],
+    [budgetLeft >= 0 ? "Estimated budget left" : "Over budget by", data.budget > 0 ? money(Math.abs(budgetLeft)) : "—"],
+  ];
+  const tileW = contentW / values.length;
+  values.forEach(([label, amount], index) => {
+    const x = margin + index * tileW;
+    doc.setFillColor(...COLORS.light);
+    doc.roundedRect(x, y, tileW - 2, 18, 1, 1, "F");
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(...COLORS.muted);
+    doc.text(label, x + 3, y + 6);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.setTextColor(...COLORS.dark);
+    doc.text(amount, x + 3, y + 13);
+  });
+  y += 23;
+  doc.setFont("helvetica", "italic");
+  doc.setFontSize(7);
+  doc.setTextColor(...COLORS.muted);
+  doc.text("Stop costs are planning estimates; prices verified from booking pages are identified in the saved itinerary.", margin, y);
+  y += 4;
+  doc.setTextColor(...COLORS.dark);
+
+  sectionHeading("Day-by-day itinerary");
+  data.days.forEach((day) => {
+    ensureSpace(20);
+    doc.setFillColor(...COLORS.primary);
+    doc.roundedRect(margin, y, contentW, 9, 1, 1, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.setTextColor(...COLORS.white);
+    const dayTitle = `Day ${day.day}${day.theme ? ` · ${day.theme}` : ""}`;
+    doc.text(dayTitle, margin + 3, y + 6);
+    const dayMeta = [day.date ? dateLabel(day.date) : "", day.weather?.condition, day.weather?.temp].filter(Boolean).join(" · ");
+    if (dayMeta) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7);
+      doc.text(dayMeta, W - margin - 3, y + 6, { align: "right" });
+    }
+    y += 13;
+
+    if (!day.activities.length) {
+      ensureSpace(7);
+      doc.setFont("helvetica", "italic");
+      doc.setFontSize(8);
+      doc.setTextColor(...COLORS.muted);
+      doc.text("No stops planned.", margin + 2, y);
+      y += 6;
+      return;
+    }
+
+    day.activities.forEach((activity) => {
+      const title = activity.title || "Untitled stop";
+      const titleLines = doc.splitTextToSize(title, contentW - 38);
+      const details = [activity.location || activity.address, activity.duration].filter(Boolean).join(" · ");
+      const detailLines = details ? doc.splitTextToSize(details, contentW - 22) : [];
+      const descriptionLines = activity.description ? doc.splitTextToSize(activity.description, contentW - 22).slice(0, 2) : [];
+      const rowHeight = Math.max(7, titleLines.length * 4.5) + (detailLines.length ? detailLines.length * 3.8 + 1 : 0) + (descriptionLines.length ? descriptionLines.length * 3.6 + 1 : 0) + 2;
+      ensureSpace(rowHeight);
+      const rowStart = y;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(...COLORS.dark);
+      doc.text(activity.time || "", margin, y + 3.5);
+      doc.text(titleLines, margin + 20, y + 3.5);
+      if (typeof activity.cost === "number" && activity.cost > 0) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7.5);
+        doc.text(money(activity.cost), W - margin, y + 3.5, { align: "right" });
+      }
+      y += Math.max(7, titleLines.length * 4.5);
+      if (detailLines.length) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7.5);
+        doc.setTextColor(...COLORS.muted);
+        doc.text(detailLines, margin + 20, y + 1);
+        y += detailLines.length * 3.8 + 1;
+      }
+      if (descriptionLines.length) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7);
+        doc.setTextColor(...COLORS.muted);
+        doc.text(descriptionLines, margin + 20, y + 1);
+        y += descriptionLines.length * 3.6 + 1;
+      }
+      y = Math.max(y, rowStart + rowHeight);
+      doc.setDrawColor(...COLORS.light);
+      doc.line(margin + 20, y, W - margin, y);
+      y += 2;
+    });
+    y += 3;
+  });
+
+  const totalPages = doc.getNumberOfPages();
+  for (let page = 1; page <= totalPages; page++) {
+    doc.setPage(page);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(...COLORS.muted);
+    doc.text(`Trip plan · Page ${page} of ${totalPages}`, W / 2, H - 8, { align: "center" });
+  }
+
+  const filename = `${(data.title || data.destination || "trip-plan").replace(/[^a-zA-Z0-9]/g, "-").toLowerCase()}.pdf`;
   doc.save(filename);
 }

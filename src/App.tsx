@@ -7,6 +7,7 @@ import { AnimatePresence } from "framer-motion";
 import { AuthProvider } from "@/contexts/AuthContext";
 import Navbar from "@/components/Navbar";
 import AppShell from "@/components/dashboard/AppShell";
+import { NotificationProvider } from "@/contexts/NotificationContext";
 import Index from "./pages/Index";
 import PlanTrip from "./pages/PlanTrip";
 import TripMemories from "./pages/TripMemories";
@@ -20,6 +21,7 @@ import TourDetail from "./pages/TourDetail";
 import DestinationDetail from "./pages/DestinationDetail";
 import Auth from "./pages/Auth";
 import SharedStory from "./pages/SharedStory";
+import NotificationInbox from "./pages/NotificationInbox";
 import NotFound from "./pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -34,6 +36,7 @@ const AnimatedRoutes = () => {
           <Route path="/auth" element={<Auth />} />
           <Route path="/plan" element={<PlanTrip />} />
           <Route path="/itinerary" element={<Itinerary />} />
+          <Route path="/inbox" element={<NotificationInbox />} />
           <Route path="/discover" element={<Discover />} />
           <Route path="/discover/:slug" element={<TourDetail />} />
           <Route path="/destinations/:name" element={<DestinationDetail />} />
@@ -57,8 +60,10 @@ const App = () => (
       <Sonner />
       <BrowserRouter>
         <AuthProvider>
-          <Navbar />
-          <AnimatedRoutes />
+          <NotificationProvider>
+            <Navbar />
+            <AnimatedRoutes />
+          </NotificationProvider>
         </AuthProvider>
       </BrowserRouter>
     </TooltipProvider>

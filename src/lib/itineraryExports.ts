@@ -18,6 +18,25 @@ export interface ExportDay {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+const dateDayNumber = (value?: string | null) => {
+  if (!value) return null;
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.toISOString().slice(0, 10) !== value) return null;
+  return Math.floor(date.getTime() / 86_400_000);
+};
+
+export const getInclusiveDateCount = (startDate?: string | null, endDate?: string | null) => {
+  const start = dateDayNumber(startDate);
+  const end = dateDayNumber(endDate);
+  if (start === null || end === null || end < start) return null;
+  return end - start + 1;
+};
+
 const toICSDate = (date: string, time?: string) => {
   // date: YYYY-MM-DD, time: HH:MM
   const [y, m, d] = (date || "").split("-").map(Number);

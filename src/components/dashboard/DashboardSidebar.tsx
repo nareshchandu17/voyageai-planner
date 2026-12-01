@@ -3,11 +3,12 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Plus, LogOut, LayoutDashboard, Map, Compass,
-  BookOpen, Users, Sparkles, Info, PanelLeftClose, PanelLeftOpen,
+  BookOpen, Users, Sparkles, Info, Inbox as InboxIcon, PanelLeftClose, PanelLeftOpen,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTrips, Trip } from "@/hooks/useTrips";
+import { useNotifications } from "@/contexts/NotificationContext";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -52,6 +53,7 @@ const SPRING = { type: "spring" as const, stiffness: 380, damping: 38, mass: 0.9
 
 const DashboardSidebar = ({ trips: tripsProp, activeTripId, onSelectTrip }: Props) => {
   const { user, signOut } = useAuth();
+  const { unreadCount } = useNotifications();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { trips: fetchedTrips } = useTrips();
@@ -96,6 +98,7 @@ const DashboardSidebar = ({ trips: tripsProp, activeTripId, onSelectTrip }: Prop
         { icon: LayoutDashboard, label: "Dashboard", to: "/dashboard" },
         { icon: Sparkles, label: "Plan Trip", to: "/plan", badge: "AI" },
         { icon: Map, label: "Itinerary", to: "/itinerary" },
+        { icon: InboxIcon, label: "Inbox", to: "/inbox", badge: unreadCount > 0 ? String(Math.min(unreadCount, 99)) + (unreadCount > 99 ? "+" : "") : undefined },
       ],
     },
     {
@@ -293,7 +296,7 @@ const DashboardSidebar = ({ trips: tripsProp, activeTripId, onSelectTrip }: Prop
                         )}
                       </AnimatePresence>
                       {!collapsed && it.badge && (
-                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-violet-500 text-white">
+                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md ${it.label === "Inbox" ? "bg-primary text-primary-foreground" : "bg-violet-500 text-white"}`}>
                           {it.badge}
                         </span>
                       )}

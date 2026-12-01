@@ -30,6 +30,7 @@ export type Database = {
           updated_at: string
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
@@ -75,6 +76,7 @@ export type Database = {
           trip_id: string | null
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           body?: string
           created_at?: string
@@ -108,6 +110,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           booking_reminders_enabled?: boolean
           last_booking_reminder_date?: string | null
@@ -139,6 +142,7 @@ export type Database = {
           thumb_url: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           alt_text?: string | null
           created_at?: string
@@ -187,6 +191,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           average_rating?: number | null
           created_at?: string
@@ -226,6 +231,7 @@ export type Database = {
           type: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           content?: string | null
           created_at?: string
@@ -265,6 +271,7 @@ export type Database = {
           trip_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           content: string
           created_at?: string
@@ -296,6 +303,7 @@ export type Database = {
           voter_id: string
           voter_name: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           day_num?: number | null
@@ -331,6 +339,7 @@ export type Database = {
           preferences: Json | null
           trip_id: string
         }
+        ComputedFields: never
         Insert: {
           compatibility_score?: number | null
           created_at?: string
@@ -383,6 +392,7 @@ export type Database = {
           user_id: string
           weather_data: Json | null
         }
+        ComputedFields: never
         Insert: {
           budget?: number | null
           created_at?: string

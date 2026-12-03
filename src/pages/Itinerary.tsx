@@ -201,7 +201,7 @@ const TripWorkspace = () => {
   if (!trip) return <Navigate to="/dashboard" replace />;
 
   const currentDay = days.find((d) => d.day === activeDay) || days[0];
-  const estimatedCategories = useMemo(() => {
+  const estimatedCategories = (() => {
     const totals = { activities: 0, food: 0, transport: 0, extras: 0 };
     days.flatMap((day) => day.activities).forEach((activity) => {
       const cost = Number(activity.cost) || 0;
@@ -212,7 +212,7 @@ const TripWorkspace = () => {
       else totals.activities += cost;
     });
     return totals;
-  }, [days]);
+  })();
   const totalPlannedCosts = Object.values(estimatedCategories).reduce((sum, amount) => sum + amount, 0);
   const totalBudget = Number(trip.budget) || 0;
   const remaining = totalBudget - totalPlannedCosts;
@@ -471,15 +471,34 @@ const TripWorkspace = () => {
     else if (kind === "pdf") {
       try {
         const data: any = trip.itinerary_data || {};
-        exportBeforeTripPDF({
-          title: data.title || trip.title || trip.destination,
-          summary: data.summary || "",
-          totalBudgetEstimate: data.totalBudgetEstimate,
-          currency: data.currency || trip.currency,
-          beforeTrip: data.beforeTrip,
-          days: data.days || days,
-          warnings: data.warnings,
+        exportTripWorkspacePDF({
+          title: trip.title || data.title || trip.destination,
+          destination: trip.destination,
+          status: trip.status,
+          startDate: trip.start_date,
+          endDate: trip.end_date,
+          durationDays: tripDuration,
+          travelers: trip.group_size || 1,
+          currency,
+          budget: totalBudget,
+          plannedCosts: totalPlannedCosts,
+          days: days.map((day) => ({
+            day: day.day,
+            date: day.date,
+            theme: day.theme,
+            weather: day.weather,
+            activities: day.activities.map((activity) => ({
+              time: activity.time,
+              title: activity.title,
+              location: activity.location,
+              address: activity.address,
+              duration: activity.duration,
+              description: activity.description,
+              cost: activity.cost,
+            })),
+          })),
         });
+        toast.success("Trip PDF downloaded");
       } catch { toast.error("PDF export failed"); }
     } else if (kind === "print") window.print();
   };
@@ -925,11 +944,10 @@ const TripWorkspace = () => {
             </div>
             <div className="space-y-2.5 text-sm">
               {[
-                { icon: Wallet, color: "bg-violet-100 text-violet-600", label: "Total Budget", value: `${currency}${totalBudget || "—"}` },
-                { icon: DollarSign, color: "bg-emerald-100 text-emerald-600", label: "Spent", value: `${currency}${totalSpent}` },
-                { icon: DollarSign, color: "bg-orange-100 text-orange-600", label: "Remaining", value: `${currency}${remaining}`, highlight: true },
-                { icon: Clock, color: "bg-sky-100 text-sky-600", label: "Duration", value: `${days.length} Days` },
-                { icon: Sun, color: "bg-emerald-100 text-emerald-600", label: "Best Time", value: "Mar–May" },
+                { icon: Wallet, color: "bg-violet-100 text-violet-600", label: "Trip budget", value: totalBudget > 0 ? formatAmount(totalBudget) : "Not set" },
+                { icon: DollarSign, color: "bg-emerald-100 text-emerald-600", label: "Planned costs · estimate", value: formatAmount(totalPlannedCosts) },
+                { icon: DollarSign, color: "bg-orange-100 text-orange-600", label: remaining < 0 ? "Over budget by" : "Estimated budget left", value: totalBudget > 0 ? formatAmount(Math.abs(remaining)) : "—", highlight: remaining < 0 },
+                { icon: Clock, color: "bg-sky-100 text-sky-600", label: "Duration", value: `${tripDuration} ${tripDuration === 1 ? "day" : "days"}` },
               ].map((row, i) => (
                 <div key={i} className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
@@ -998,43 +1016,15 @@ const TripWorkspace = () => {
             </div>
           </div>
 
-          {/* Essentials */}
+          {/* Trip details */}
           <div className="bg-white rounded-3xl border border-black/5 shadow-sm p-4 space-y-3">
-            <h3 className="font-display font-bold text-foreground text-sm">Essentials</h3>
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="rounded-xl bg-[#FAFAFA] p-2.5">
-                <div className="flex items-center gap-1.5 text-muted-foreground"><ShieldCheck className="w-3.5 h-3.5" />Visa</div>
-                <p className="font-medium text-foreground mt-1 text-xs">{visaStatus}</p>
-              </div>
-              <div className="rounded-xl bg-[#FAFAFA] p-2.5">
-                <div className="flex items-center gap-1.5 text-muted-foreground"><DollarSign className="w-3.5 h-3.5" />Currency</div>
-                <p className="font-medium text-foreground mt-1 text-xs">1 USD ≈ 149 ¥</p>
-              </div>
-              <div className="rounded-xl bg-[#FAFAFA] p-2.5">
-                <div className="flex items-center gap-1.5 text-muted-foreground"><Plane className="w-3.5 h-3.5" />Flight</div>
-                <p className="font-medium text-foreground mt-1 text-xs">AI-873 · 06:20</p>
-              </div>
-              <div className="rounded-xl bg-[#FAFAFA] p-2.5">
-                <div className="flex items-center gap-1.5 text-muted-foreground"><Hotel className="w-3.5 h-3.5" />Hotel</div>
-                <p className="font-medium text-foreground mt-1 text-xs">Shibuya Stay</p>
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1.5"><Package className="w-3.5 h-3.5" />Packing list</div>
-              <div className="flex flex-wrap gap-1.5">
-                {packingList.map((p, i) => (
-                  <Badge key={i} variant="secondary" className="rounded-full text-[10px] font-normal">{p}</Badge>
-                ))}
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground mb-1.5"><Phone className="w-3.5 h-3.5" />Emergency</div>
-              <div className="flex flex-wrap gap-1.5 text-[10px]">
-                <Badge variant="outline">Police {emergency.police}</Badge>
-                <Badge variant="outline">Ambulance {emergency.ambulance}</Badge>
-                <Badge variant="outline">Tourist {emergency.tourist}</Badge>
-              </div>
-            </div>
+            <h3 className="font-display font-bold text-foreground text-sm">Trip details</h3>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-3 text-xs">
+              <div><dt className="text-muted-foreground">Destination</dt><dd className="mt-1 font-medium text-foreground">{trip.destination}</dd></div>
+              <div><dt className="text-muted-foreground">Dates</dt><dd className="mt-1 font-medium text-foreground">{dateRangeLabel}</dd></div>
+              <div><dt className="text-muted-foreground">Travelers</dt><dd className="mt-1 font-medium text-foreground">{trip.group_size || 1}</dd></div>
+              <div><dt className="text-muted-foreground">Status</dt><dd className="mt-1 font-medium capitalize text-foreground">{trip.status}</dd></div>
+            </dl>
           </div>
 
           {/* Quick Actions */}

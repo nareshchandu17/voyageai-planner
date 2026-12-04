@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useRef } from "react";
+import { useMemo, useState, useEffect, useRef, useCallback } from "react";
 import { useSearchParams, Navigate, Link } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -85,7 +85,14 @@ const weatherIcons: Record<string, any> = {
   sunny: Sun, clear: Sun, rainy: CloudRain, rain: CloudRain, cloudy: Cloud, snow: Snowflake,
 };
 
-type ChatMsg = { role: "user" | "ai"; text: string };
+type TripChatMessage = {
+  id: string;
+  trip_id: string;
+  user_id: string;
+  sender_name: string;
+  content: string;
+  created_at: string;
+};
 
 const TripWorkspace = () => {
   const [params] = useSearchParams();
@@ -94,13 +101,15 @@ const TripWorkspace = () => {
   const { trips, loading, updateTrip } = useTrips();
 
   const [activeDay, setActiveDay] = useState(1);
-  const [tab, setTab] = useState<"itinerary" | "chat" | "notes" | "files">("itinerary");
+  const [tab, setTab] = useState<"itinerary" | "chat" | "notes" | "files">(() => params.get("tab") === "chat" ? "chat" : "itinerary");
   const [filters, setFilters] = useState({ attractions: true, hotels: true, restaurants: true, transport: true });
   const [placeQuery, setPlaceQuery] = useState("");
-  const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>([
-    { role: "ai", text: "Hi! I'm your trip co-pilot. Ask me to swap places, regenerate a day, or find nearby spots." },
-  ]);
-  const [chatInput, setChatInput] = useState("");
+  const [tripMessages, setTripMessages] = useState<TripChatMessage[]>([]);
+  const [tripMessagesLoading, setTripMessagesLoading] = useState(false);
+  const [tripMessagesError, setTripMessagesError] = useState<string | null>(null);
+  const [messageDraft, setMessageDraft] = useState("");
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [notes, setNotes] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState<{ time: string; title: string }>({ time: "", title: "" });
@@ -127,6 +136,31 @@ const TripWorkspace = () => {
     if (tripId) return trips.find((t) => t.id === tripId) || null;
     return trips.find((t) => t.status === "active") || trips.find((t) => t.status === "planned") || trips[0];
   }, [trips, tripId]);
+
+  const loadTripMessages = useCallback(async () => {
+    if (!trip?.id || !user) {
+      setTripMessages([]);
+      setTripMessagesLoading(false);
+      return;
+    }
+    setTripMessagesLoading(true);
+    setTripMessagesError(null);
+    const { data, error } = await supabase
+      .from("trip_messages")
+      .select("*")
+      .eq("trip_id", trip.id)
+      .order("created_at", { ascending: true });
+    if (error) {
+      setTripMessagesError("Messages for this trip could not be loaded.");
+    } else {
+      setTripMessages((current) => {
+        const merged = new Map(current.filter((message) => message.trip_id === trip.id).map((message) => [message.id, message]));
+        (data || []).forEach((message) => merged.set(message.id, message as TripChatMessage));
+        return [...merged.values()].sort((a, b) => a.created_at.localeCompare(b.created_at));
+      });
+    }
+    setTripMessagesLoading(false);
+  }, [trip?.id, user?.id]);
 
   const initialDays: DayData[] = useMemo(() => {
     const raw = (trip?.itinerary_data as any)?.days || (trip?.itinerary_data as any)?.itinerary || [];
@@ -187,8 +221,52 @@ const TripWorkspace = () => {
 
 
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chatMsgs]);
+    if (params.get("tab") === "chat") setTab("chat");
+  }, [params]);
+
+  useEffect(() => {
+    if (tab !== "chat" || !trip?.id || !user) return;
+    setTripMessages([]);
+    void loadTripMessages();
+    let hasSubscribed = false;
+    const channel = supabase
+      .channel(`workspace-chat-${trip.id}-${crypto.randomUUID()}`)
+      .on("postgres_changes", {
+        event: "INSERT",
+        schema: "public",
+        table: "trip_messages",
+        filter: `trip_id=eq.${trip.id}`,
+      }, (payload) => {
+        const incoming = payload.new as TripChatMessage;
+        setTripMessages((current) => {
+          if (current.some((message) => message.id === incoming.id)) return current;
+          return [...current, incoming].sort((a, b) => a.created_at.localeCompare(b.created_at));
+        });
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          if (hasSubscribed) void loadTripMessages();
+          hasSubscribed = true;
+        }
+      });
+    return () => { void supabase.removeChannel(channel); };
+  }, [tab, trip?.id, user?.id, loadTripMessages]);
+
+  useEffect(() => {
+    if (tab !== "chat" || params.get("message") || !tripMessages.length) return;
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [tripMessages, tab, params]);
+
+  useEffect(() => {
+    const messageId = params.get("message");
+    if (tab !== "chat" || !messageId || tripMessagesLoading) return;
+    const target = document.getElementById(`trip-message-${messageId}`);
+    if (!target) return;
+    setHighlightedMessageId(messageId);
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    const timer = window.setTimeout(() => setHighlightedMessageId(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [params, tab, tripMessagesLoading, tripMessages]);
 
   if (!authLoading && !user) return <Navigate to="/auth" replace />;
   if (authLoading || loading) {
@@ -306,14 +384,30 @@ const TripWorkspace = () => {
     setDragId(null);
   };
 
-  const sendChat = () => {
-    const q = chatInput.trim();
-    if (!q) return;
-    setChatMsgs((m) => [...m, { role: "user", text: q }]);
-    setChatInput("");
-    setTimeout(() => {
-      setChatMsgs((m) => [...m, { role: "ai", text: `Got it — I'll consider "${q}" for ${trip.destination}. (Live AI wiring next.)` }]);
-    }, 700);
+  const sendTripMessage = async () => {
+    const content = messageDraft.trim();
+    if (!trip || !user || !content || sendingMessage) return;
+    setSendingMessage(true);
+    const { data, error } = await supabase
+      .from("trip_messages")
+      .insert({
+        trip_id: trip.id,
+        user_id: user.id,
+        sender_name: user.name || user.email?.split("@")[0] || "Traveler",
+        content: content.slice(0, 1000),
+      })
+      .select("*")
+      .single();
+    if (error) {
+      toast.error("Your message could not be saved");
+    } else {
+      setMessageDraft("");
+      const saved = data as TripChatMessage;
+      setTripMessages((current) => current.some((message) => message.id === saved.id)
+        ? current
+        : [...current, saved].sort((a, b) => a.created_at.localeCompare(b.created_at)));
+    }
+    setSendingMessage(false);
   };
 
   const regenerateDay = async (dayNum: number) => {
@@ -883,15 +977,47 @@ const TripWorkspace = () => {
             )}
 
             {tab === "chat" && (
-              <div className="p-4 space-y-3">
-                {chatMsgs.map((m, i) => (
-                  <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
-                    <div className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-sm ${m.role === "user" ? "bg-foreground text-background rounded-br-sm" : "bg-[#F5F5F7] text-foreground rounded-bl-sm"}`}>
-                      {m.text}
-                    </div>
+              <div className="p-4">
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-foreground">Trip conversation</h3>
+                    <p className="text-xs text-muted-foreground">Messages saved with this trip</p>
                   </div>
-                ))}
-                <div ref={chatEndRef} />
+                  <Badge variant="outline">{tripMessages.length}</Badge>
+                </div>
+                <div className="h-[min(56vh,480px)] min-h-[260px] space-y-3 overflow-y-auto border-y border-border py-3" aria-live="polite">
+                  {tripMessagesLoading && tripMessages.length === 0 ? (
+                    <div className="flex h-full items-center justify-center text-sm text-muted-foreground"><Loader2 className="mr-2 h-4 w-4 animate-spin" />Loading messages</div>
+                  ) : tripMessagesError ? (
+                    <div role="alert" className="flex h-full flex-col items-center justify-center gap-3 text-center text-sm text-muted-foreground">
+                      <p>{tripMessagesError}</p>
+                      <Button size="sm" variant="outline" onClick={() => void loadTripMessages()}>Try again</Button>
+                    </div>
+                  ) : tripMessages.length === 0 ? (
+                    <p className="py-10 text-center text-sm text-muted-foreground">No messages yet. Start the trip conversation.</p>
+                  ) : tripMessages.map((message) => {
+                    const isOwnMessage = message.user_id === user?.id;
+                    return (
+                      <div
+                        key={message.id}
+                        id={`trip-message-${message.id}`}
+                        className={`flex scroll-m-8 ${isOwnMessage ? "justify-end" : "justify-start"}`}
+                      >
+                        <div className={`max-w-[88%] rounded-lg border px-3 py-2 transition-colors ${
+                          highlightedMessageId === message.id ? "border-primary bg-primary/10 ring-1 ring-primary/30" :
+                          isOwnMessage ? "border-primary/20 bg-primary/5" : "border-border bg-card"
+                        }`}>
+                          <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
+                            <span className="font-semibold text-foreground">{message.sender_name}</span>
+                            <span>{new Date(message.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+                          </div>
+                          <p className="mt-1 whitespace-pre-wrap break-words text-sm text-foreground">{message.content}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div ref={chatEndRef} />
+                </div>
               </div>
             )}
 
@@ -916,22 +1042,25 @@ const TripWorkspace = () => {
             )}
           </div>
 
-          {/* AI Input */}
-          <div className="border-t border-black/5 p-3 bg-white">
-            <div className="flex items-center gap-2 bg-[#F5F5F7] rounded-full pl-3 pr-1.5 py-1.5">
-              <Sparkles className="w-4 h-4 text-violet-500 shrink-0" />
-              <input
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && sendChat()}
-                placeholder="Ask AI: replace Tokyo Tower with something less crowded…"
-                className="flex-1 bg-transparent border-0 outline-none text-sm placeholder:text-muted-foreground"
-              />
-              <Button size="icon" className="rounded-full h-8 w-8 bg-foreground text-background hover:bg-foreground/90" onClick={sendChat}>
-                <Send className="w-3.5 h-3.5" />
-              </Button>
-            </div>
-          </div>
+          {tab === "chat" && (
+            <form
+              className="border-t border-border bg-card p-3"
+              onSubmit={(event) => { event.preventDefault(); void sendTripMessage(); }}
+            >
+              <div className="flex items-center gap-2">
+                <Input
+                  value={messageDraft}
+                  onChange={(event) => setMessageDraft(event.target.value)}
+                  placeholder="Write a message to this trip…"
+                  maxLength={1000}
+                  aria-label="Trip message"
+                />
+                <Button type="submit" size="icon" disabled={sendingMessage || !messageDraft.trim()} aria-label="Send trip message">
+                  {sendingMessage ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                </Button>
+              </div>
+            </form>
+          )}
         </section>
 
         {/* RIGHT — Smart Assistant */}
